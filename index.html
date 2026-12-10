@@ -1,0 +1,220 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>CriptoRadar</title>
+<style>
+:root{--bg:#0e1116;--card:#171b22;--line:#262c36;--tx:#e6e9ee;--mu:#8b93a1;--up:#2ecc8f;--dn:#ff5c6c;--ac:#5b9dff}
+@media (prefers-color-scheme:light){:root{--bg:#f4f6f9;--card:#fff;--line:#dde2ea;--tx:#161a21;--mu:#5d6676;--up:#0f9d6a;--dn:#d63b4b;--ac:#2563eb}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--tx);font:14px/1.45 system-ui,-apple-system,Segoe UI,Roboto,sans-serif}
+.wrap{max-width:1100px;margin:0 auto;padding:16px}
+h1{font-size:20px;margin:0}
+header{display:flex;flex-wrap:wrap;gap:12px;align-items:center;justify-content:space-between;margin-bottom:14px}
+.ctl{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+select,button,label.chk{background:var(--card);color:var(--tx);border:1px solid var(--line);border-radius:8px;padding:7px 10px;font:inherit}
+button{cursor:pointer}button:hover{border-color:var(--ac)}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px;margin-bottom:12px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:12px}
+.card small{color:var(--mu);display:block}
+.big{font-size:22px;font-weight:600}
+.up{color:var(--up)}.dn{color:var(--dn)}.mu{color:var(--mu)}
+canvas{width:100%;height:320px;display:block}
+table{width:100%;border-collapse:collapse}
+th,td{text-align:right;padding:7px 8px;border-bottom:1px solid var(--line)}
+th:first-child,td:first-child{text-align:left}
+th{color:var(--mu);font-weight:500;font-size:12px}
+tr.row{cursor:pointer}tr.row:hover{background:rgba(91,157,255,.08)}
+tr.sel{background:rgba(91,157,255,.14)}
+.bar{display:inline-block;height:8px;border-radius:4px;vertical-align:middle}
+.two{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:12px}
+@media(max-width:760px){.two{grid-template-columns:1fr}}
+ul{margin:6px 0 0;padding-left:18px}
+.warn{border-left:3px solid var(--dn);font-size:12px;color:var(--mu)}
+#log div{padding:4px 0;border-bottom:1px solid var(--line);font-size:13px}
+.scroll{overflow-x:auto}
+</style>
+</head>
+<body>
+<div class="wrap">
+<header>
+  <h1>📡 CriptoRadar <span class="mu" style="font-weight:400;font-size:13px">análisis técnico en vivo · datos públicos de Binance</span></h1>
+  <div class="ctl">
+    <select id="tf">
+      <option value="15m">15 min</option><option value="1h" selected>1 hora</option>
+      <option value="4h">4 horas</option><option value="1d">1 día</option>
+    </select>
+    <label class="chk"><input type="checkbox" id="notif"> Avisos del navegador</label>
+    <button id="refresh">Actualizar</button>
+    <span class="mu" id="stamp"></span>
+  </div>
+</header>
+
+<div class="card warn" style="margin-bottom:12px">
+  ⚠️ Esto no predice el futuro: convierte indicadores técnicos en un <b>sesgo</b> (alcista/bajista) y detecta anomalías de volumen. Ninguna herramienta acierta siempre; comprueba abajo la fiabilidad histórica real de la señal y no inviertas dinero que no puedas perder. No es asesoramiento financiero.
+</div>
+
+<div class="grid" id="kpis"></div>
+
+<div class="card" style="margin-bottom:12px"><canvas id="chart"></canvas>
+  <div class="mu" style="font-size:12px">Precio (línea) · EMA20 (azul) · EMA50 (naranja) · Bandas de Bollinger (gris)</div></div>
+
+<div class="two">
+  <div class="card"><b>Por qué da esta señal</b><ul id="why"></ul></div>
+  <div class="card"><b>Fiabilidad histórica (backtest de esta moneda y marco)</b><div id="bt" style="margin-top:6px"></div></div>
+</div>
+
+<div class="card scroll" style="margin-bottom:12px">
+  <b>Escáner de mercado</b> <span class="mu">(ordenado por fuerza de la señal · pulsa una fila para analizarla)</span>
+  <table><thead><tr><th>Moneda</th><th>Precio USDT</th><th>RSI</th><th>Volumen (σ)</th><th>Puntuación</th><th>Sesgo</th></tr></thead><tbody id="scan"></tbody></table>
+</div>
+
+<div class="card"><b>Registro de avisos</b><div id="log" class="mu" style="margin-top:6px">Sin avisos todavía. Se disparan con |puntuación| ≥ 50 o volumen ≥ 3σ.</div></div>
+</div>
+
+<script>
+const COINS=['BTC','ETH','BNB','SOL','XRP','ADA','DOGE','DOT','LTC','ASTER','LIT','PUMP','HYPE'];
+const S={coin:'BTC',tf:'1h',res:{},alerted:{}};
+const $=id=>document.getElementById(id);
+
+// LIT = Lighter. En Binance "LITUSDT" puede corresponder a otro token (Litentry), así que se fuerza Bybit.
+const BYBIT_ONLY=['LIT'];
+const BYBIT_TF={'15m':'15','1h':'60','4h':'240','1d':'D'};
+async function klinesBinance(c,tf,limit){
+  const r=await fetch(`https://api.binance.com/api/v3/klines?symbol=${c}USDT&interval=${tf}&limit=${limit}`);
+  if(!r.ok) throw new Error('Binance HTTP '+r.status);
+  return (await r.json()).map(k=>({t:k[0],o:+k[1],h:+k[2],l:+k[3],c:+k[4],v:+k[5]}));
+}
+async function klinesBybit(c,tf,limit){
+  const r=await fetch(`https://api.bybit.com/v5/market/kline?category=spot&symbol=${c}USDT&interval=${BYBIT_TF[tf]}&limit=${limit}`);
+  if(!r.ok) throw new Error('Bybit HTTP '+r.status);
+  const j=await r.json();
+  if(j.retCode!==0||!j.result.list.length) throw new Error('Bybit sin datos');
+  return j.result.list.reverse().map(k=>({t:+k[0],o:+k[1],h:+k[2],l:+k[3],c:+k[4],v:+k[5]}));
+}
+async function klines(c,tf,limit=250){
+  const order=BYBIT_ONLY.includes(c)?[klinesBybit]:[klinesBinance,klinesBybit];
+  let err;
+  for(const f of order){try{return await f(c,tf,limit)}catch(e){err=e}}
+  throw err;
+}
+function ema(a,n){const k=2/(n+1),o=[a[0]];for(let i=1;i<a.length;i++)o.push(a[i]*k+o[i-1]*(1-k));return o}
+function rsiArr(c,n=14){
+  const o=Array(c.length).fill(null);let g=0,l=0;
+  for(let i=1;i<=n;i++){const d=c[i]-c[i-1];d>0?g+=d:l-=d}
+  g/=n;l/=n;o[n]=100-100/(1+g/(l||1e-9));
+  for(let i=n+1;i<c.length;i++){const d=c[i]-c[i-1];g=(g*(n-1)+Math.max(d,0))/n;l=(l*(n-1)+Math.max(-d,0))/n;o[i]=100-100/(1+g/(l||1e-9))}
+  return o;
+}
+function analyze(cs){
+  const c=cs.map(x=>x.c),v=cs.map(x=>x.v),n=c.length;
+  const e20=ema(c,20),e50=ema(c,50),e12=ema(c,12),e26=ema(c,26);
+  const macd=e12.map((x,i)=>x-e26[i]),sig=ema(macd,9),hist=macd.map((x,i)=>x-sig[i]);
+  const rsi=rsiArr(c);
+  const bbm=[],bbu=[],bbl=[],pb=[],vz=[];
+  for(let i=0;i<n;i++){
+    if(i>=19){const w=c.slice(i-19,i+1),m=w.reduce((a,b)=>a+b)/20,sd=Math.sqrt(w.reduce((a,b)=>a+(b-m)**2,0)/20);
+      bbm[i]=m;bbu[i]=m+2*sd;bbl[i]=m-2*sd;pb[i]=(c[i]-bbl[i])/((bbu[i]-bbl[i])||1e-9)}
+    if(i>=20){const w=v.slice(i-20,i),m=w.reduce((a,b)=>a+b)/20,sd=Math.sqrt(w.reduce((a,b)=>a+(b-m)**2,0)/20);
+      vz[i]=(v[i]-m)/(sd||1e-9)}
+  }
+  return {cs,c,e20,e50,hist,rsi,bbu,bbl,bbm,pb,vz,n};
+}
+function scoreAt(a,i){
+  let s=0;const why=[];
+  if(a.e20[i]>a.e50[i]){s+=20;why.push(['+20','Tendencia: EMA20 por encima de EMA50'])}else{s-=20;why.push(['-20','Tendencia: EMA20 por debajo de EMA50'])}
+  if(a.hist[i]>0){s+=15;why.push(['+15','MACD positivo (momento alcista)']);if(a.hist[i]>a.hist[i-1]){s+=5;why.push(['+5','El histograma MACD está creciendo'])}}
+  else{s-=15;why.push(['-15','MACD negativo (momento bajista)']);if(a.hist[i]<a.hist[i-1]){s-=5;why.push(['-5','El histograma MACD está cayendo'])}}
+  const r=a.rsi[i];
+  if(r!=null){if(r<30){s+=20;why.push(['+20',`RSI ${r.toFixed(0)}: sobreventa (posible rebote)`])}
+    else if(r>70){s-=20;why.push(['-20',`RSI ${r.toFixed(0)}: sobrecompra (posible corrección)`])}}
+  const p=a.pb[i];
+  if(p!=null){if(p<0.05){s+=15;why.push(['+15','Precio en la banda inferior de Bollinger'])}
+    else if(p>0.95){s-=15;why.push(['-15','Precio en la banda superior de Bollinger'])}}
+  const z=a.vz[i];
+  if(z!=null&&z>2){const up=a.c[i]>=a.cs[i].o;s+=up?15:-15;why.push([up?'+15':'-15',`Volumen anómalo (${z.toFixed(1)}σ) con vela ${up?'alcista':'bajista'}`])}
+  return {s:Math.max(-100,Math.min(100,s)),why};
+}
+function label(s){return s>=50?['Alcista fuerte','up']:s>=20?['Sesgo alcista','up']:s<=-50?['Bajista fuerte','dn']:s<=-20?['Sesgo bajista','dn']:['Neutral','mu']}
+const fmt=p=>p.toLocaleString('es-ES',{maximumFractionDigits:p<1?5:p<100?3:2});
+
+function backtest(a,H=5){
+  let up=0,upHit=0,dn=0,dnHit=0,tot=0,ups=0;
+  for(let i=60;i<a.n-H-1;i++){
+    const s=scoreAt(a,i).s,ret=a.c[i+H]-a.c[i];tot++;if(ret>0)ups++;
+    if(s>=20){up++;if(ret>0)upHit++}
+    if(s<=-20){dn++;if(ret<0)dnHit++}
+  }
+  return {H,up,upHit,dn,dnHit,tot,base:tot?ups/tot:0};
+}
+function pct(a,b){return b?((a/b)*100).toFixed(0)+'%':'—'}
+
+async function loadAll(){
+  $('stamp').textContent='Cargando…';
+  const out=await Promise.allSettled(COINS.map(c=>klines(c,S.tf)));
+  out.forEach((r,i)=>{if(r.status==='fulfilled')S.res[COINS[i]]=analyze(r.value)});
+  if(!Object.keys(S.res).length){$('stamp').textContent='No se pudo conectar con Binance (¿bloqueado o sin conexión?)';return}
+  const miss=COINS.filter(c=>!S.res[c]);
+  $('stamp').textContent='Actualizado '+new Date().toLocaleTimeString('es-ES')+(miss.length?' · sin datos (Binance/Bybit): '+miss.join(', '):'');
+  render();checkAlerts();
+}
+function render(){
+  const rows=COINS.filter(c=>S.res[c]).map(c=>{const a=S.res[c],i=a.n-2;
+    return {c,a,price:a.c[a.n-1],rsi:a.rsi[i],vz:a.vz[i],sc:scoreAt(a,i)}}).sort((x,y)=>Math.abs(y.sc.s)-Math.abs(x.sc.s));
+  $('scan').innerHTML=rows.map(r=>{const [l,k]=label(r.sc.s),w=Math.abs(r.sc.s)*0.6;
+    return `<tr class="row ${r.c===S.coin?'sel':''}" data-c="${r.c}"><td><b>${r.c}</b></td><td>${fmt(r.price)}</td><td>${r.rsi?r.rsi.toFixed(0):'—'}</td><td class="${r.vz>=2?'up':''}">${r.vz!=null?r.vz.toFixed(1):'—'}</td>
+    <td>${r.sc.s} <span class="bar" style="width:${w}px;background:var(--${r.sc.s>=0?'up':'dn'})"></span></td><td class="${k}">${l}</td></tr>`}).join('');
+  document.querySelectorAll('tr.row').forEach(tr=>tr.onclick=()=>{S.coin=tr.dataset.c;render()});
+  const a=S.res[S.coin];if(!a)return;
+  const i=a.n-2,sc=scoreAt(a,i),[l,k]=label(sc.s),chg=(a.c[a.n-1]/a.c[a.n-2]-1)*100;
+  $('kpis').innerHTML=[
+    ['Moneda',`${S.coin}/USDT`],['Precio',fmt(a.c[a.n-1])],
+    ['Vela actual',`<span class="${chg>=0?'up':'dn'}">${chg.toFixed(2)}%</span>`],
+    ['RSI (14)',a.rsi[i].toFixed(0)],['Volumen vs media',(a.vz[i]).toFixed(1)+'σ'],
+    ['Puntuación',`<span class="${k}">${sc.s}</span>`],['Sesgo',`<span class="${k}">${l}</span>`]
+  ].map(([t,v])=>`<div class="card"><small>${t}</small><div class="big">${v}</div></div>`).join('');
+  $('why').innerHTML=sc.why.map(([p,t])=>`<li><b class="${p[0]==='+'?'up':'dn'}">${p}</b> ${t}</li>`).join('');
+  const b=backtest(a);
+  $('bt').innerHTML=`Con datos de las últimas ${a.n} velas, mirando ${b.H} velas después de cada señal:<ul>
+   <li>Señales alcistas (≥20): <b>${pct(b.upHit,b.up)}</b> acertaron (${b.upHit}/${b.up})</li>
+   <li>Señales bajistas (≤-20): <b>${pct(b.dnHit,b.dn)}</b> acertaron (${b.dnHit}/${b.dn})</li>
+   <li>Referencia: el precio subió en el <b>${(b.base*100).toFixed(0)}%</b> de los casos. Si la señal no supera claramente esa referencia, no aporta ventaja.</li></ul>
+   <div class="mu" style="font-size:12px;margin-top:6px">Muestra pequeña: no es una garantía.</div>`;
+  draw(a);
+}
+function draw(a){
+  const cv=$('chart'),dpr=devicePixelRatio||1,W=cv.clientWidth,H=cv.clientHeight;
+  cv.width=W*dpr;cv.height=H*dpr;const g=cv.getContext('2d');g.scale(dpr,dpr);g.clearRect(0,0,W,H);
+  const N=120,s=a.n-N,css=getComputedStyle(document.documentElement);
+  const vals=[];for(let i=s;i<a.n;i++){vals.push(a.c[i]);if(a.bbu[i])vals.push(a.bbu[i],a.bbl[i])}
+  const mx=Math.max(...vals),mn=Math.min(...vals),pad=34;
+  const X=i=>pad+(i-s)/(N-1)*(W-pad-8),Y=v=>8+(1-(v-mn)/(mx-mn))*(H-24);
+  g.strokeStyle=css.getPropertyValue('--line');g.fillStyle=css.getPropertyValue('--mu');g.font='11px system-ui';
+  for(let k=0;k<=4;k++){const v=mn+(mx-mn)*k/4,y=Y(v);g.beginPath();g.moveTo(pad,y);g.lineTo(W-8,y);g.stroke();g.fillText(fmt(v),0,y-2)}
+  const line=(arr,col,w=1.2)=>{g.beginPath();g.strokeStyle=col;g.lineWidth=w;let st=false;
+    for(let i=s;i<a.n;i++){if(arr[i]==null)continue;const x=X(i),y=Y(arr[i]);st?g.lineTo(x,y):(g.moveTo(x,y),st=true)}g.stroke()};
+  line(a.bbu,'#8b93a1',.8);line(a.bbl,'#8b93a1',.8);line(a.e50,'#ff9f43');line(a.e20,'#5b9dff');
+  line(a.c,css.getPropertyValue('--tx'),1.8);
+}
+function checkAlerts(){
+  COINS.filter(c=>S.res[c]).forEach(c=>{
+    const a=S.res[c],i=a.n-2,sc=scoreAt(a,i).s,z=a.vz[i],key=c+S.tf+a.cs[i].t;
+    let msg=null;
+    if(Math.abs(sc)>=50)msg=`${c}: señal ${sc>0?'ALCISTA':'BAJISTA'} fuerte (${sc}) en ${S.tf}`;
+    else if(z>=3)msg=`${c}: volumen anormal (${z.toFixed(1)}σ) en ${S.tf}`;
+    if(msg&&!S.alerted[key]){S.alerted[key]=1;
+      const d=document.createElement('div');d.textContent=new Date().toLocaleTimeString('es-ES')+' · '+msg;
+      const L=$('log');if(L.firstChild&&L.firstChild.nodeType===3)L.textContent='';L.prepend(d);
+      if($('notif').checked&&'Notification' in window&&Notification.permission==='granted')new Notification('CriptoRadar',{body:msg});
+    }
+  });
+}
+$('tf').onchange=e=>{S.tf=e.target.value;S.res={};loadAll()};
+$('refresh').onclick=loadAll;
+$('notif').onchange=e=>{if(e.target.checked&&'Notification' in window)Notification.requestPermission()};
+addEventListener('resize',()=>{if(S.res[S.coin])draw(S.res[S.coin])});
+loadAll();setInterval(loadAll,60000);
+</script>
+</body>
+</html>
