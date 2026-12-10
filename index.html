@@ -34,6 +34,15 @@ ul{margin:6px 0 0;padding-left:18px}
 .warn{border-left:3px solid var(--dn);font-size:12px;color:var(--mu)}
 #log div{padding:4px 0;border-bottom:1px solid var(--line);font-size:13px}
 .scroll{overflow-x:auto}
+.lv{display:flex;align-items:center;gap:8px;font-size:12px;padding:1px 0}
+.lv .p{width:96px;text-align:right;color:var(--mu)}
+.lv .b{height:10px;display:inline-block}
+.lv.now{background:rgba(91,157,255,.15);border-radius:4px;font-weight:600}
+.lv.now .p{color:var(--tx)}
+.heat{display:grid;grid-template-columns:repeat(auto-fill,minmax(120px,1fr));gap:6px;margin-top:8px}
+.tile{border-radius:10px;padding:10px;cursor:pointer;border:2px solid transparent;min-height:78px}
+.tile.sel{border-color:var(--ac)}
+.tile b{font-size:15px}.tile div{font-size:12px}.tile .t{font-size:16px;font-weight:600;margin-top:2px}
 </style>
 </head>
 <body>
@@ -65,6 +74,32 @@ ul{margin:6px 0 0;padding-left:18px}
   <div class="card"><b>Fiabilidad histórica (backtest de esta moneda y marco)</b><div id="bt" style="margin-top:6px"></div></div>
 </div>
 
+<div class="card" style="margin-bottom:12px">
+  <div style="display:flex;flex-wrap:wrap;gap:8px;justify-content:space-between;align-items:center">
+    <b>Mapa de calor</b>
+    <select id="heatmode">
+      <option value="chg">Color por cambio 24 h</option>
+      <option value="score">Color por puntuación de señal</option>
+      <option value="vol">Color por volumen anómalo (σ)</option>
+    </select>
+  </div>
+  <div class="heat" id="heat"></div>
+  <div class="mu" style="font-size:12px;margin-top:6px">Verde = sube / sesgo alcista · Rojo = baja / sesgo bajista · Más intenso = más fuerte. Pulsa una casilla para analizar esa moneda.</div>
+</div>
+
+<div class="card" style="margin-bottom:12px">
+  <div style="display:flex;flex-wrap:wrap;gap:8px;justify-content:space-between;align-items:center">
+    <b>Mapa de calor de liquidaciones <span class="mu" style="font-weight:400">(Binance Futures, en vivo)</span></b>
+    <span><span class="mu" id="liqstat"></span>
+    <select id="liqwin"><option value="15">Últimos 15 min</option><option value="60" selected>Última hora</option><option value="240">Últimas 4 h</option></select></span>
+  </div>
+  <div class="heat" id="liqheat"></div>
+  <div class="mu" style="font-size:12px;margin-top:6px">Rojo = se liquidaron sobre todo posiciones <b>largas</b> (ventas forzadas, presión bajista) · Verde = sobre todo <b>cortas</b> (compras forzadas, presión alcista). Más intenso = más dinero liquidado.</div>
+  <div style="margin-top:12px"><b id="liqtitle"></b><div id="liqlevels" style="margin-top:6px"></div></div>
+  <div id="liqfeed" class="mu" style="margin-top:10px;font-size:12px"></div>
+  <div class="mu" style="font-size:12px;margin-top:8px">Son liquidaciones reales que ocurren mientras la página está abierta (no hay histórico previo). En iPhone, si bloqueas la pantalla o cambias de app, se pausa el registro.</div>
+</div>
+
 <div class="card scroll" style="margin-bottom:12px">
   <b>Escáner de mercado</b> <span class="mu">(ordenado por fuerza de la señal · pulsa una fila para analizarla)</span>
   <table><thead><tr><th>Moneda</th><th>Precio USDT</th><th>RSI</th><th>Volumen (σ)</th><th>Puntuación</th><th>Sesgo</th></tr></thead><tbody id="scan"></tbody></table>
@@ -75,7 +110,7 @@ ul{margin:6px 0 0;padding-left:18px}
 
 <script>
 const COINS=['BTC','ETH','BNB','SOL','XRP','ADA','DOGE','DOT','LTC','ASTER','LIT','PUMP','HYPE'];
-const S={coin:'BTC',tf:'1h',res:{},alerted:{}};
+const S={coin:'BTC',tf:'1h',res:{},alerted:{},heat:'chg',liq:[],liqOk:false};
 const $=id=>document.getElementById(id);
 
 // LIT = Lighter. En Binance "LITUSDT" puede corresponder a otro token (Litentry), así que se fuerza Bybit.
@@ -162,6 +197,7 @@ async function loadAll(){
 function render(){
   const rows=COINS.filter(c=>S.res[c]).map(c=>{const a=S.res[c],i=a.n-2;
     return {c,a,price:a.c[a.n-1],rsi:a.rsi[i],vz:a.vz[i],sc:scoreAt(a,i)}}).sort((x,y)=>Math.abs(y.sc.s)-Math.abs(x.sc.s));
+  renderHeat(rows);renderLiq();
   $('scan').innerHTML=rows.map(r=>{const [l,k]=label(r.sc.s),w=Math.abs(r.sc.s)*0.6;
     return `<tr class="row ${r.c===S.coin?'sel':''}" data-c="${r.c}"><td><b>${r.c}</b></td><td>${fmt(r.price)}</td><td>${r.rsi?r.rsi.toFixed(0):'—'}</td><td class="${r.vz>=2?'up':''}">${r.vz!=null?r.vz.toFixed(1):'—'}</td>
     <td>${r.sc.s} <span class="bar" style="width:${w}px;background:var(--${r.sc.s>=0?'up':'dn'})"></span></td><td class="${k}">${l}</td></tr>`}).join('');
@@ -182,6 +218,75 @@ function render(){
    <li>Referencia: el precio subió en el <b>${(b.base*100).toFixed(0)}%</b> de los casos. Si la señal no supera claramente esa referencia, no aporta ventaja.</li></ul>
    <div class="mu" style="font-size:12px;margin-top:6px">Muestra pequeña: no es una garantía.</div>`;
   draw(a);
+}
+function renderHeat(rows){
+  const K={'15m':96,'1h':24,'4h':6,'1d':1}[S.tf],m=S.heat;
+  const G=x=>`rgba(46,204,143,${(.12+.7*Math.min(Math.abs(x),1)).toFixed(2)})`,R=x=>`rgba(255,92,108,${(.12+.7*Math.min(Math.abs(x),1)).toFixed(2)})`;
+  $('heat').innerHTML=rows.slice().sort((x,y)=>COINS.indexOf(x.c)-COINS.indexOf(y.c)).map(r=>{
+    const a=r.a,n=a.n,chg=(a.c[n-1]/a.c[Math.max(0,n-1-K)]-1)*100;
+    let bg,txt;
+    if(m==='chg'){bg=chg>=0?G(chg/10):R(chg/10);txt=(chg>=0?'+':'')+chg.toFixed(2)+'%'}
+    else if(m==='score'){bg=r.sc.s>=0?G(r.sc.s/100):R(r.sc.s/100);txt=(r.sc.s>0?'+':'')+r.sc.s}
+    else{const z=r.vz||0;bg=`rgba(91,157,255,${(.12+.7*Math.min(Math.max(z,0)/4,1)).toFixed(2)})`;txt=z.toFixed(1)+'σ'}
+    return `<div class="tile ${r.c===S.coin?'sel':''}" data-c="${r.c}" style="background:${bg}"><b>${r.c}</b><div>${fmt(r.price)}</div><div class="t">${txt}</div></div>`;
+  }).join('');
+  document.querySelectorAll('.tile').forEach(t=>t.onclick=()=>{S.coin=t.dataset.c;render()});
+}
+const usd=n=>n>=1e6?'$'+(n/1e6).toFixed(2)+'M':n>=1e3?'$'+(n/1e3).toFixed(0)+'k':'$'+n.toFixed(0);
+function addLog(msg){
+  const d=document.createElement('div');d.textContent=new Date().toLocaleTimeString('es-ES')+' · '+msg;
+  const L=$('log');if(L.firstChild&&L.firstChild.nodeType===3)L.textContent='';L.prepend(d);
+  if($('notif').checked&&'Notification' in window&&Notification.permission==='granted')new Notification('CriptoRadar',{body:msg});
+}
+function connectLiq(){
+  let ws;
+  try{ws=new WebSocket('wss://fstream.binance.com/ws/!forceOrder@arr')}catch(e){setTimeout(connectLiq,10000);return}
+  ws.onopen=()=>{S.liqOk=true};
+  ws.onmessage=m=>{
+    try{
+      const o=JSON.parse(m.data).o;if(!o||!o.s||!o.s.endsWith('USDT'))return;
+      const b=o.s.replace(/USDT$/,'').replace(/^1000+/,'');
+      if(b==='LIT')return; // en Binance 'LIT' puede ser otro token distinto de Lighter
+      const p=+o.ap||+o.p,q=+o.z||+o.q,v=p*q;if(!(v>0))return;
+      const e={t:o.T||Date.now(),c:b,long:o.S==='SELL',usd:v,p};
+      S.liq.push(e);if(S.liq.length>20000)S.liq.splice(0,5000);
+      if(v>=1e6)addLog(`Liquidación grande: ${b} ${e.long?'LONG':'SHORT'} de ${usd(v)} a ${fmt(p)}`);
+    }catch(_){}
+  };
+  ws.onclose=()=>{S.liqOk=false;setTimeout(connectLiq,5000)};
+  ws.onerror=()=>{try{ws.close()}catch(_){}};
+}
+function renderLiq(){
+  $('liqstat').textContent=S.liqOk?'🟢 conectado':'🔴 sin conexión';
+  const now=Date.now(),win=+$('liqwin').value*60000,ev=S.liq.filter(e=>now-e.t<=win);
+  const agg={};ev.forEach(e=>{const a=agg[e.c]||(agg[e.c]={L:0,S:0});e.long?a.L+=e.usd:a.S+=e.usd});
+  const rows=Object.entries(agg).map(([c,a])=>({c,L:a.L,S:a.S,T:a.L+a.S})).sort((x,y)=>y.T-x.T).slice(0,15);
+  if(!rows.length){
+    $('liqheat').innerHTML='<div class="mu" style="grid-column:1/-1;padding:10px 0">Esperando liquidaciones… pueden tardar unos segundos o minutos en llegar.</div>';
+  }else{
+    const mx=rows[0].T;
+    $('liqheat').innerHTML=rows.map(r=>{
+      const i=(.15+.7*r.T/mx).toFixed(2),bg=r.L>=r.S?`rgba(255,92,108,${i})`:`rgba(46,204,143,${i})`;
+      return `<div class="tile ${r.c===S.coin?'sel':''}" data-lc="${r.c}" style="background:${bg}"><b>${r.c}</b><div class="t">${usd(r.T)}</div><div>L ${usd(r.L)} · S ${usd(r.S)}</div></div>`}).join('');
+    document.querySelectorAll('[data-lc]').forEach(t=>t.onclick=()=>{if(S.res[t.dataset.lc]){S.coin=t.dataset.lc;render()}});
+  }
+  // niveles de precio de la moneda seleccionada
+  $('liqtitle').textContent=`Liquidaciones por nivel de precio · ${S.coin}`;
+  const a=S.res[S.coin],mine=ev.filter(e=>e.c===S.coin);
+  if(!a||!mine.length){$('liqlevels').innerHTML='<div class="mu">Sin liquidaciones de esta moneda en el periodo elegido.</div>'}
+  else{
+    const cur=a.c[a.n-1],step=cur*0.0025,bk={};
+    mine.forEach(e=>{const k=Math.round(e.p/step),b=bk[k]||(bk[k]={L:0,S:0});e.long?b.L+=e.usd:b.S+=e.usd});
+    let lv=Object.entries(bk).map(([k,b])=>({p:k*step,L:b.L,S:b.S,T:b.L+b.S}));
+    lv=lv.sort((x,y)=>y.T-x.T).slice(0,22);
+    lv.push({p:cur,now:true,L:0,S:0,T:0});
+    lv.sort((x,y)=>y.p-x.p);
+    const mb=Math.max(...lv.map(x=>x.T))||1;
+    $('liqlevels').innerHTML=lv.map(x=>x.now
+      ?`<div class="lv now"><span class="p">${fmt(x.p)}</span><span>◀ precio actual</span></div>`
+      :`<div class="lv"><span class="p">${fmt(x.p)}</span><span class="b" style="width:${(x.L/mb*55).toFixed(1)}%;background:var(--dn)"></span><span class="b" style="width:${(x.S/mb*55).toFixed(1)}%;background:var(--up)"></span><span class="mu">${usd(x.T)}</span></div>`).join('');
+  }
+  $('liqfeed').innerHTML=ev.length?'<b>Últimas:</b> '+ev.slice(-6).reverse().map(e=>`${new Date(e.t).toLocaleTimeString('es-ES')} ${e.c} ${e.long?'LONG':'SHORT'} ${usd(e.usd)} @ ${fmt(e.p)}`).join(' · '):'';
 }
 function draw(a){
   const cv=$('chart'),dpr=devicePixelRatio||1,W=cv.clientWidth,H=cv.clientHeight;
@@ -212,9 +317,11 @@ function checkAlerts(){
 }
 $('tf').onchange=e=>{S.tf=e.target.value;S.res={};loadAll()};
 $('refresh').onclick=loadAll;
+$('liqwin').onchange=renderLiq;
+$('heatmode').onchange=e=>{S.heat=e.target.value;render()};
 $('notif').onchange=e=>{if(e.target.checked&&'Notification' in window)Notification.requestPermission()};
 addEventListener('resize',()=>{if(S.res[S.coin])draw(S.res[S.coin])});
-loadAll();setInterval(loadAll,60000);
+loadAll();setInterval(loadAll,60000);connectLiq();setInterval(renderLiq,3000);
 </script>
 </body>
 </html>
