@@ -57,6 +57,7 @@ ul{margin:6px 0 0;padding-left:18px}
 <header>
   <h1>📡 CriptoRadar <span class="mu" style="font-weight:400;font-size:13px">análisis técnico en vivo · datos públicos de Binance</span></h1>
   <div class="ctl">
+    <select id="coinsel" title="Elegir cripto" style="font-weight:600"></select>
     <select id="tf">
       <option value="1m">1 min</option><option value="5m">5 min</option><option value="15m">15 min</option>
       <option value="30m">30 min</option><option value="1h" selected>1 hora</option>
@@ -239,6 +240,7 @@ async function loadAll(){
 }
 function render(){
   if(!S.res[S.coin]){const f=COINS.find(c=>S.res[c]);if(f)S.coin=f}
+  if($('coinsel').value!==S.coin&&COINS.includes(S.coin))$('coinsel').value=S.coin;
   const rows=COINS.filter(c=>S.res[c]).map(c=>{const a=S.res[c],i=a.n-2;
     return {c,a,price:a.c[a.n-1],rsi:a.rsi[i],vz:a.vz[i],sc:scoreAt(a,i)}}).sort((x,y)=>Math.abs(y.sc.s)-Math.abs(x.sc.s));
   renderHeat(rows);renderLiq();
@@ -311,6 +313,7 @@ function renderPlan(a){
   $('plannote').innerHTML='Cómo se calculan: soporte y resistencia = mínimo y máximo de las últimas 20 velas; la zona de compra usa la EMA20 (si el sesgo es alcista) o el soporte; la de venta, la EMA20 (si es bajista) o la resistencia; los stops se miden con el ATR, y los objetivos son 1,5 y 3 veces el riesgo. <b>Son niveles calculados con reglas fijas, no una recomendación ni una predicción:</b> el precio puede saltarse cualquier nivel. No soy asesor financiero. Usa siempre stop-loss y no arriesgues más de lo que puedas perder. Mira la fiabilidad histórica de arriba antes de fiarte.';
 }
 function renderChips(){
+  $('coinsel').innerHTML=COINS.map(c=>`<option value="${c}">${c}</option>`).join('');$('coinsel').value=S.coin;
   $('chips').innerHTML=COINS.map(c=>`<span class="chip">${c}<button data-rm="${c}" title="Quitar ${c}">×</button></span>`).join('');
   document.querySelectorAll('[data-rm]').forEach(b=>b.onclick=()=>removeCoin(b.dataset.rm));
 }
@@ -453,6 +456,7 @@ function checkAlerts(){
 }
 $('tf').onchange=e=>{S.tf=e.target.value;S.res={};loadAll()};
 $('refresh').onclick=loadAll;
+$('coinsel').onchange=e=>{const c=e.target.value;if(S.res[c]){S.coin=c;render()}else{coinMsg(c+' aún no tiene datos');e.target.value=S.coin}};
 document.querySelectorAll('.rb').forEach(b=>b.onclick=()=>{
   S.range=+b.dataset.r;document.querySelectorAll('.rb').forEach(x=>x.classList.toggle('on',x===b));
   if(S.range){const n=S.range*PD[S.tf];if(n<30||n>900){const t=suggestTf(S.range);if(t!==S.tf){S.tf=t;$('tf').value=t;S.res={};loadAll();return}}}
