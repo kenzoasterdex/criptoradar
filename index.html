@@ -34,6 +34,11 @@ ul{margin:6px 0 0;padding-left:18px}
 .warn{border-left:3px solid var(--dn);font-size:12px;color:var(--mu)}
 #log div{padding:4px 0;border-bottom:1px solid var(--line);font-size:13px}
 .scroll{overflow-x:auto}
+.rb{padding:4px 10px}.rb.on{border-color:var(--ac);background:rgba(91,157,255,.18)}
+.chip{display:inline-flex;align-items:center;gap:4px;background:var(--bg);border:1px solid var(--line);border-radius:16px;padding:3px 4px 3px 10px;margin:3px 4px 3px 0;font-weight:600}
+.chip button{border:0;background:transparent;padding:0 6px;font-size:16px;line-height:1;color:var(--mu)}
+.chip button:hover{color:var(--dn)}
+#newcoin{background:var(--bg);color:var(--tx);border:1px solid var(--line);border-radius:8px;padding:7px 10px;font:inherit;width:130px;text-transform:uppercase}
 .lv{display:flex;align-items:center;gap:8px;font-size:12px;padding:1px 0}
 .lv .p{width:96px;text-align:right;color:var(--mu)}
 .lv .b{height:10px;display:inline-block}
@@ -51,7 +56,8 @@ ul{margin:6px 0 0;padding-left:18px}
   <h1>📡 CriptoRadar <span class="mu" style="font-weight:400;font-size:13px">análisis técnico en vivo · datos públicos de Binance</span></h1>
   <div class="ctl">
     <select id="tf">
-      <option value="15m">15 min</option><option value="1h" selected>1 hora</option>
+      <option value="1m">1 min</option><option value="5m">5 min</option><option value="15m">15 min</option>
+      <option value="30m">30 min</option><option value="1h" selected>1 hora</option>
       <option value="4h">4 horas</option><option value="1d">1 día</option>
     </select>
     <label class="chk"><input type="checkbox" id="notif"> Avisos del navegador</label>
@@ -64,10 +70,29 @@ ul{margin:6px 0 0;padding-left:18px}
   ⚠️ Esto no predice el futuro: convierte indicadores técnicos en un <b>sesgo</b> (alcista/bajista) y detecta anomalías de volumen. Ninguna herramienta acierta siempre; comprueba abajo la fiabilidad histórica real de la señal y no inviertas dinero que no puedas perder. No es asesoramiento financiero.
 </div>
 
+<div class="card" style="margin-bottom:12px">
+  <b>Mis criptos</b> <span class="mu">(se guardan en este navegador)</span>
+  <div id="chips" style="margin:6px 0"></div>
+  <div class="ctl">
+    <input id="newcoin" placeholder="Ej: SUI" maxlength="14" autocapitalize="characters" autocomplete="off">
+    <button id="addcoin">Añadir</button>
+    <button id="resetcoins">Restaurar lista</button>
+    <span class="mu" id="coinmsg"></span>
+  </div>
+</div>
+
 <div class="grid" id="kpis"></div>
 
-<div class="card" style="margin-bottom:12px"><canvas id="chart"></canvas>
-  <div class="mu" style="font-size:12px">Precio (línea) · EMA20 (azul) · EMA50 (naranja) · Bandas de Bollinger (gris)</div></div>
+<div class="card" style="margin-bottom:12px">
+  <div class="ctl" id="ranges" style="margin-bottom:8px">
+    <span class="mu">Rango:</span>
+    <button class="rb" data-r="0.010417">15 min</button><button class="rb" data-r="0.041667">1 h</button><button class="rb" data-r="0.166667">4 h</button><button class="rb" data-r="0.5">12 h</button>
+    <button class="rb" data-r="1">1 día</button><button class="rb on" data-r="7">1 sem</button><button class="rb" data-r="30">1 mes</button>
+    <button class="rb" data-r="90">3 meses</button><button class="rb" data-r="180">6 meses</button><button class="rb" data-r="0">Todo</button>
+    <span class="mu" id="rangeinfo" style="font-size:12px"></span>
+  </div>
+  <canvas id="chart"></canvas>
+  <div class="mu" style="font-size:12px">Velas japonesas (verde = sube, roja = baja) · EMA20 (azul) · EMA50 (naranja) · Bandas de Bollinger (gris)</div></div>
 
 <div class="two">
   <div class="card"><b>Por qué da esta señal</b><ul id="why"></ul></div>
@@ -90,7 +115,7 @@ ul{margin:6px 0 0;padding-left:18px}
 <div class="card" style="margin-bottom:12px">
   <div style="display:flex;flex-wrap:wrap;gap:8px;justify-content:space-between;align-items:center">
     <b>Mapa de calor de liquidaciones <span class="mu" style="font-weight:400">(Binance Futures, en vivo)</span></b>
-    <span><span class="mu" id="liqstat"></span>
+    <span><a href="https://www.coinglass.com/pro/futures/LiquidationHeatMap" target="_blank" rel="noopener" class="mu" style="margin-right:8px">Heatmap de Coinglass ↗</a><span class="mu" id="liqstat"></span>
     <select id="liqwin"><option value="15">Últimos 15 min</option><option value="60" selected>Última hora</option><option value="240">Últimas 4 h</option></select></span>
   </div>
   <div class="heat" id="liqheat"></div>
@@ -109,13 +134,20 @@ ul{margin:6px 0 0;padding-left:18px}
 </div>
 
 <script>
-const COINS=['BTC','ETH','BNB','SOL','XRP','ADA','DOGE','DOT','LTC','ASTER','LIT','PUMP','HYPE'];
-const S={coin:'BTC',tf:'1h',res:{},alerted:{},heat:'chg',liq:[],liqOk:false};
+const DEF=['BTC','ETH','BNB','SOL','XRP','ASTER','LIT','PUMP','HYPE'];
+let COINS=(()=>{try{const x=JSON.parse(localStorage.getItem('cr_coins'));if(Array.isArray(x)){const f=x.filter(c=>/^[A-Z0-9]{2,12}$/.test(c));if(f.length)return f}}catch(_){}return DEF.slice()})();
+const saveCoins=()=>{try{localStorage.setItem('cr_coins',JSON.stringify(COINS))}catch(_){}};
+const S={coin:'BTC',tf:'1h',res:{},alerted:{},heat:'chg',range:7,liq:[],liqOk:false};
 const $=id=>document.getElementById(id);
 
 // LIT = Lighter. En Binance "LITUSDT" puede corresponder a otro token (Litentry), así que se fuerza Bybit.
 const BYBIT_ONLY=['LIT'];
-const BYBIT_TF={'15m':'15','1h':'60','4h':'240','1d':'D'};
+const BYBIT_TF={'1m':'1','5m':'5','15m':'15','30m':'30','1h':'60','4h':'240','1d':'D'};
+const PD={'1m':1440,'5m':288,'15m':96,'30m':48,'1h':24,'4h':6,'1d':1}; // velas por día
+function suggestTf(days){ // la vela más grande que deja al menos ~48 velas en el rango
+  for(const t of ['1d','4h','1h','30m','15m','5m'])if(days*PD[t]>=48)return t;
+  return '1m';
+}
 async function klinesBinance(c,tf,limit){
   const r=await fetch(`https://api.binance.com/api/v3/klines?symbol=${c}USDT&interval=${tf}&limit=${limit}`);
   if(!r.ok) throw new Error('Binance HTTP '+r.status);
@@ -128,7 +160,7 @@ async function klinesBybit(c,tf,limit){
   if(j.retCode!==0||!j.result.list.length) throw new Error('Bybit sin datos');
   return j.result.list.reverse().map(k=>({t:+k[0],o:+k[1],h:+k[2],l:+k[3],c:+k[4],v:+k[5]}));
 }
-async function klines(c,tf,limit=250){
+async function klines(c,tf,limit=1000){
   const order=BYBIT_ONLY.includes(c)?[klinesBybit]:[klinesBinance,klinesBybit];
   let err;
   for(const f of order){try{return await f(c,tf,limit)}catch(e){err=e}}
@@ -188,13 +220,14 @@ function pct(a,b){return b?((a/b)*100).toFixed(0)+'%':'—'}
 async function loadAll(){
   $('stamp').textContent='Cargando…';
   const out=await Promise.allSettled(COINS.map(c=>klines(c,S.tf)));
-  out.forEach((r,i)=>{if(r.status==='fulfilled')S.res[COINS[i]]=analyze(r.value)});
+  out.forEach((r,i)=>{if(r.status==='fulfilled'&&r.value.length>=60)S.res[COINS[i]]=analyze(r.value)});
   if(!Object.keys(S.res).length){$('stamp').textContent='No se pudo conectar con Binance (¿bloqueado o sin conexión?)';return}
   const miss=COINS.filter(c=>!S.res[c]);
   $('stamp').textContent='Actualizado '+new Date().toLocaleTimeString('es-ES')+(miss.length?' · sin datos (Binance/Bybit): '+miss.join(', '):'');
   render();checkAlerts();
 }
 function render(){
+  if(!S.res[S.coin]){const f=COINS.find(c=>S.res[c]);if(f)S.coin=f}
   const rows=COINS.filter(c=>S.res[c]).map(c=>{const a=S.res[c],i=a.n-2;
     return {c,a,price:a.c[a.n-1],rsi:a.rsi[i],vz:a.vz[i],sc:scoreAt(a,i)}}).sort((x,y)=>Math.abs(y.sc.s)-Math.abs(x.sc.s));
   renderHeat(rows);renderLiq();
@@ -219,8 +252,30 @@ function render(){
    <div class="mu" style="font-size:12px;margin-top:6px">Muestra pequeña: no es una garantía.</div>`;
   draw(a);
 }
+function renderChips(){
+  $('chips').innerHTML=COINS.map(c=>`<span class="chip">${c}<button data-rm="${c}" title="Quitar ${c}">×</button></span>`).join('');
+  document.querySelectorAll('[data-rm]').forEach(b=>b.onclick=()=>removeCoin(b.dataset.rm));
+}
+const coinMsg=t=>{$('coinmsg').textContent=t};
+function removeCoin(c){
+  if(COINS.length<=1){coinMsg('Debe quedar al menos una cripto');return}
+  COINS=COINS.filter(x=>x!==c);delete S.res[c];saveCoins();renderChips();render();coinMsg(c+' quitada');
+}
+async function addCoin(){
+  const inp=$('newcoin'),c=inp.value.trim().toUpperCase().replace(/USDT$/,'').replace(/[^A-Z0-9]/g,'');
+  if(!/^[A-Z0-9]{2,12}$/.test(c)){coinMsg('Escribe un símbolo válido, por ejemplo SUI');return}
+  if(COINS.includes(c)){coinMsg(c+' ya está en la lista');return}
+  coinMsg('Buscando '+c+'…');
+  try{
+    const cs=await klines(c,S.tf);
+    if(cs.length<60){coinMsg(c+' tiene muy poco historial para analizarla todavía');return}
+    S.res[c]=analyze(cs);COINS.push(c);saveCoins();inp.value='';renderChips();S.coin=c;render();checkAlerts();coinMsg(c+' añadida');
+  }catch(e){coinMsg(c+' no está en Binance ni Bybit (spot, par USDT)')}
+}
 function renderHeat(rows){
-  const K={'15m':96,'1h':24,'4h':6,'1d':1}[S.tf],m=S.heat;
+  const K=PD[S.tf],m=S.heat;
+  const cov=Math.min(K,rows.length?rows[0].a.n-1:K),hrs=cov/K*24;
+  $('heatmode').options[0].text='Color por cambio '+(hrs>=23.5?'24 h':hrs<1?'últimos '+Math.round(hrs*60)+' min':'últimas '+hrs.toFixed(1).replace('.0','')+' h');
   const G=x=>`rgba(46,204,143,${(.12+.7*Math.min(Math.abs(x),1)).toFixed(2)})`,R=x=>`rgba(255,92,108,${(.12+.7*Math.min(Math.abs(x),1)).toFixed(2)})`;
   $('heat').innerHTML=rows.slice().sort((x,y)=>COINS.indexOf(x.c)-COINS.indexOf(y.c)).map(r=>{
     const a=r.a,n=a.n,chg=(a.c[n-1]/a.c[Math.max(0,n-1-K)]-1)*100;
@@ -291,8 +346,9 @@ function renderLiq(){
 function draw(a){
   const cv=$('chart'),dpr=devicePixelRatio||1,W=cv.clientWidth,H=cv.clientHeight;
   cv.width=W*dpr;cv.height=H*dpr;const g=cv.getContext('2d');g.scale(dpr,dpr);g.clearRect(0,0,W,H);
-  const N=120,s=a.n-N,css=getComputedStyle(document.documentElement);
-  const vals=[];for(let i=s;i<a.n;i++){vals.push(a.c[i]);if(a.bbu[i])vals.push(a.bbu[i],a.bbl[i])}
+  const perDay=PD[S.tf];
+  const N=S.range?Math.min(a.n,Math.max(20,Math.round(S.range*perDay))):a.n,s=a.n-N,css=getComputedStyle(document.documentElement);
+  const vals=[];for(let i=s;i<a.n;i++){vals.push(a.cs[i].h,a.cs[i].l);if(a.bbu[i])vals.push(a.bbu[i],a.bbl[i])}
   const mx=Math.max(...vals),mn=Math.min(...vals),pad=34;
   const X=i=>pad+(i-s)/(N-1)*(W-pad-8),Y=v=>8+(1-(v-mn)/(mx-mn))*(H-24);
   g.strokeStyle=css.getPropertyValue('--line');g.fillStyle=css.getPropertyValue('--mu');g.font='11px system-ui';
@@ -300,7 +356,24 @@ function draw(a){
   const line=(arr,col,w=1.2)=>{g.beginPath();g.strokeStyle=col;g.lineWidth=w;let st=false;
     for(let i=s;i<a.n;i++){if(arr[i]==null)continue;const x=X(i),y=Y(arr[i]);st?g.lineTo(x,y):(g.moveTo(x,y),st=true)}g.stroke()};
   line(a.bbu,'#8b93a1',.8);line(a.bbl,'#8b93a1',.8);line(a.e50,'#ff9f43');line(a.e20,'#5b9dff');
-  line(a.c,css.getPropertyValue('--tx'),1.8);
+  const cw=Math.max(1,(W-pad-8)/N*0.68),up=css.getPropertyValue('--up').trim(),dn=css.getPropertyValue('--dn').trim();
+  for(let i=s;i<a.n;i++){
+    const k=a.cs[i],x=X(i),col=k.c>=k.o?up:dn;
+    g.strokeStyle=col;g.fillStyle=col;g.lineWidth=1;
+    g.beginPath();g.moveTo(x,Y(k.h));g.lineTo(x,Y(k.l));g.stroke();
+    const y1=Y(Math.max(k.o,k.c)),y2=Y(Math.min(k.o,k.c));
+    g.fillRect(x-cw/2,y1,cw,Math.max(1,y2-y1));
+  }
+  const span=a.cs[a.n-1].t-a.cs[s].t,short=span<=2*864e5;
+  g.fillStyle=css.getPropertyValue('--mu');g.font='11px system-ui';
+  for(let k=0;k<=4;k++){
+    const i=s+Math.round((N-1)*k/4),d=new Date(a.cs[i].t);
+    const t=short?d.toLocaleTimeString('es-ES',{hour:'2-digit',minute:'2-digit'}):d.toLocaleDateString('es-ES',{day:'2-digit',month:'2-digit',...(span>200*864e5?{year:'2-digit'}:{})});
+    g.textAlign=k===0?'left':k===4?'right':'center';
+    g.fillText(t,k===0?pad:k===4?W-8:X(i),H-3);
+  }
+  g.textAlign='left';
+  $('rangeinfo').textContent=`${N} velas de ${S.tf} · desde ${new Date(a.cs[s].t).toLocaleDateString('es-ES')}`;
 }
 function checkAlerts(){
   COINS.filter(c=>S.res[c]).forEach(c=>{
@@ -317,11 +390,19 @@ function checkAlerts(){
 }
 $('tf').onchange=e=>{S.tf=e.target.value;S.res={};loadAll()};
 $('refresh').onclick=loadAll;
+document.querySelectorAll('.rb').forEach(b=>b.onclick=()=>{
+  S.range=+b.dataset.r;document.querySelectorAll('.rb').forEach(x=>x.classList.toggle('on',x===b));
+  if(S.range){const n=S.range*PD[S.tf];if(n<30||n>900){const t=suggestTf(S.range);if(t!==S.tf){S.tf=t;$('tf').value=t;S.res={};loadAll();return}}}
+  if(S.res[S.coin])draw(S.res[S.coin]);
+});
+$('addcoin').onclick=addCoin;
+$('newcoin').onkeydown=e=>{if(e.key==='Enter')addCoin()};
+$('resetcoins').onclick=()=>{COINS=DEF.slice();saveCoins();renderChips();S.res={};S.coin=COINS[0];coinMsg('Lista restaurada');loadAll()};
 $('liqwin').onchange=renderLiq;
 $('heatmode').onchange=e=>{S.heat=e.target.value;render()};
 $('notif').onchange=e=>{if(e.target.checked&&'Notification' in window)Notification.requestPermission()};
 addEventListener('resize',()=>{if(S.res[S.coin])draw(S.res[S.coin])});
-loadAll();setInterval(loadAll,60000);connectLiq();setInterval(renderLiq,3000);
+renderChips();loadAll();setInterval(loadAll,60000);connectLiq();setInterval(renderLiq,3000);
 </script>
 </body>
 </html>
