@@ -34,6 +34,8 @@ ul{margin:6px 0 0;padding-left:18px}
 .warn{border-left:3px solid var(--dn);font-size:12px;color:var(--mu)}
 #log div{padding:4px 0;border-bottom:1px solid var(--line);font-size:13px}
 .scroll{overflow-x:auto}
+.pr{display:flex;justify-content:space-between;gap:10px;padding:4px 0;border-bottom:1px solid var(--line);font-size:13px}
+.pr:last-child{border-bottom:0}
 .rb{padding:4px 10px}.rb.on{border-color:var(--ac);background:rgba(91,157,255,.18)}
 .chip{display:inline-flex;align-items:center;gap:4px;background:var(--bg);border:1px solid var(--line);border-radius:16px;padding:3px 4px 3px 10px;margin:3px 4px 3px 0;font-weight:600}
 .chip button{border:0;background:transparent;padding:0 6px;font-size:16px;line-height:1;color:var(--mu)}
@@ -92,11 +94,20 @@ ul{margin:6px 0 0;padding-left:18px}
     <span class="mu" id="rangeinfo" style="font-size:12px"></span>
   </div>
   <canvas id="chart"></canvas>
-  <div class="mu" style="font-size:12px">Velas japonesas (verde = sube, roja = baja) · EMA20 (azul) · EMA50 (naranja) · Bandas de Bollinger (gris)</div></div>
+  <div class="mu" style="font-size:12px">Velas japonesas (verde = sube, roja = baja) · franja verde = zona de compra · franja roja = zona de venta · líneas discontinuas = stops · EMA20 (azul) · EMA50 (naranja) · Bandas de Bollinger (gris)</div></div>
 
 <div class="two">
   <div class="card"><b>Por qué da esta señal</b><ul id="why"></ul></div>
   <div class="card"><b>Fiabilidad histórica (backtest de esta moneda y marco)</b><div id="bt" style="margin-top:6px"></div></div>
+</div>
+
+<div style="margin-bottom:12px">
+  <div class="card" style="margin-bottom:10px">
+    <b>Plan de compra y venta (orientativo)</b>
+    <div id="planverdict" style="margin-top:6px"></div>
+  </div>
+  <div class="two" style="margin-bottom:10px"><div class="card" id="planbuy"></div><div class="card" id="plansell"></div></div>
+  <div class="card warn" id="plannote"></div>
 </div>
 
 <div class="card" style="margin-bottom:12px">
@@ -250,7 +261,54 @@ function render(){
    <li>Señales bajistas (≤-20): <b>${pct(b.dnHit,b.dn)}</b> acertaron (${b.dnHit}/${b.dn})</li>
    <li>Referencia: el precio subió en el <b>${(b.base*100).toFixed(0)}%</b> de los casos. Si la señal no supera claramente esa referencia, no aporta ventaja.</li></ul>
    <div class="mu" style="font-size:12px;margin-top:6px">Muestra pequeña: no es una garantía.</div>`;
+  renderPlan(a);
   draw(a);
+}
+function plan(a){
+  const n=a.n,i=n-2,price=a.c[n-1];
+  let tr=0;for(let k=n-14;k<n;k++){const c=a.cs[k],pc=a.cs[k-1].c;tr+=Math.max(c.h-c.l,Math.abs(c.h-pc),Math.abs(c.l-pc))}
+  const atr=tr/14;
+  let S=Infinity,R=-Infinity;for(let k=n-20;k<n;k++){S=Math.min(S,a.cs[k].l);R=Math.max(R,a.cs[k].h)}
+  const sc=scoreAt(a,i).s,ema20=a.e20[n-1];
+  // COMPRA
+  let bc=sc>=20?Math.min(price,ema20):S+0.5*atr;
+  let bst=Math.max(bc-2*atr,S-0.3*atr);if(bst>=bc-0.4*atr)bst=bc-1.5*atr;
+  let br=bc-bst;
+  const buy={c:bc,lo:bc-0.4*atr,hi:bc+0.4*atr,stop:bst,risk:br,tp1:bc+1.5*br,tp2:bc+3*br};
+  // VENTA
+  let sc2=sc<=-20?Math.max(price,ema20):R-0.5*atr;
+  let sst=Math.min(sc2+2*atr,R+0.3*atr);if(sst<=sc2+0.4*atr)sst=sc2+1.5*atr;
+  let sr=sst-sc2;
+  const sell={c:sc2,lo:sc2-0.4*atr,hi:sc2+0.4*atr,stop:sst,risk:sr,tp1:sc2-1.5*sr,tp2:sc2-3*sr};
+  return {price,atr,S,R,sc,ema20,buy,sell};
+}
+function renderPlan(a){
+  const p=plan(a),b=p.buy,v=p.sell,sc=p.sc;
+  const dist=c=>{const d=(c/p.price-1)*100;return (d>=0?'+':'')+d.toFixed(2)+'%'};
+  const row=(k,x,c='')=>`<div class="pr"><span class="mu">${k}</span><span class="${c}">${x}</span></div>`;
+  let verdict;
+  if(sc>=50)verdict='<b class="up">Sesgo alcista fuerte.</b> Las métricas favorecen el plan de compra, preferiblemente en un retroceso hacia la zona verde. Comprar tras una subida larga sin retroceso eleva el riesgo.';
+  else if(sc>=20)verdict='<b class="up">Sesgo alcista moderado.</b> El plan de compra tiene prioridad; espera a que el precio se acerque a la zona verde en lugar de perseguirlo.';
+  else if(sc<=-50)verdict='<b class="dn">Sesgo bajista fuerte.</b> Comprar ahora va contra la tendencia. Si ya tienes la moneda, la zona roja es donde las métricas sugieren vender en un rebote.';
+  else if(sc<=-20)verdict='<b class="dn">Sesgo bajista moderado.</b> Mejor esperar. Si compras, solo cerca del soporte (zona verde) y con stop corto. La zona roja marca rebotes donde vender.';
+  else verdict='<b class="mu">Sin ventaja clara (neutral).</b> Las métricas no favorecen ningún lado. Lo razonable es esperar a los extremos del rango: compra cerca del soporte, venta cerca de la resistencia.';
+  $('planverdict').innerHTML=verdict+`<div class="mu" style="font-size:12px;margin-top:4px">Puntuación ${sc} · precio actual ${fmt(p.price)} · ATR (volatilidad media por vela) ${fmt(p.atr)}</div>`;
+  const stat=(z,buy)=>p.price>=z.lo&&p.price<=z.hi?'<span class="up">precio actual dentro de la zona</span>'
+    :buy?(p.price>z.hi?`zona a ${dist(z.c)} del precio actual`:'el precio ya está por debajo de la zona'):(p.price<z.lo?`zona a ${dist(z.c)} del precio actual`:'el precio ya está por encima de la zona');
+  const rk=z=>(Math.abs(z.c-z.stop)/z.c*100).toFixed(2)+'%';
+  $('planbuy').innerHTML=`<b class="up">🟢 Comprar</b>`+
+    row('Zona de compra',`${fmt(b.lo)} – ${fmt(b.hi)}`)+row('Estado',stat(b,true))+
+    row('Stop-loss (salir si pierde)',`${fmt(b.stop)} (${dist(b.stop)})`,'dn')+
+    row('Objetivo 1 (vender parte)',`${fmt(b.tp1)} (${dist(b.tp1)})`,'up')+
+    row('Objetivo 2',`${fmt(b.tp2)} (${dist(b.tp2)})`,'up')+
+    row('Riesgo hasta el stop',rk(b))+row('Beneficio/riesgo','1,5 y 3');
+  $('plansell').innerHTML=`<b class="dn">🔴 Vender / salir</b>`+
+    row('Zona de venta',`${fmt(v.lo)} – ${fmt(v.hi)}`)+row('Estado',stat(v,false))+
+    row('Si operas en corto: stop',`${fmt(v.stop)} (${dist(v.stop)})`,'dn')+
+    row('Objetivo 1 (recompra)',`${fmt(v.tp1)} (${dist(v.tp1)})`,'up')+
+    row('Objetivo 2',`${fmt(v.tp2)} (${dist(v.tp2)})`,'up')+
+    row('Riesgo hasta el stop',rk(v))+row('Resistencia de referencia',fmt(p.R));
+  $('plannote').innerHTML='Cómo se calculan: soporte y resistencia = mínimo y máximo de las últimas 20 velas; la zona de compra usa la EMA20 (si el sesgo es alcista) o el soporte; la de venta, la EMA20 (si es bajista) o la resistencia; los stops se miden con el ATR, y los objetivos son 1,5 y 3 veces el riesgo. <b>Son niveles calculados con reglas fijas, no una recomendación ni una predicción:</b> el precio puede saltarse cualquier nivel. No soy asesor financiero. Usa siempre stop-loss y no arriesgues más de lo que puedas perder. Mira la fiabilidad histórica de arriba antes de fiarte.';
 }
 function renderChips(){
   $('chips').innerHTML=COINS.map(c=>`<span class="chip">${c}<button data-rm="${c}" title="Quitar ${c}">×</button></span>`).join('');
@@ -355,6 +413,11 @@ function draw(a){
   for(let k=0;k<=4;k++){const v=mn+(mx-mn)*k/4,y=Y(v);g.beginPath();g.moveTo(pad,y);g.lineTo(W-8,y);g.stroke();g.fillText(fmt(v),0,y-2)}
   const line=(arr,col,w=1.2)=>{g.beginPath();g.strokeStyle=col;g.lineWidth=w;let st=false;
     for(let i=s;i<a.n;i++){if(arr[i]==null)continue;const x=X(i),y=Y(arr[i]);st?g.lineTo(x,y):(g.moveTo(x,y),st=true)}g.stroke()};
+  const pl=plan(a);
+  const band=(lo,hi,col)=>{const l=Math.max(lo,mn),h=Math.min(hi,mx);if(l>=h)return;g.fillStyle=col;g.fillRect(pad,Y(h),W-pad-8,Y(l)-Y(h))};
+  band(pl.buy.lo,pl.buy.hi,'rgba(46,204,143,.20)');band(pl.sell.lo,pl.sell.hi,'rgba(255,92,108,.20)');
+  const dash=(v,col)=>{if(v<mn||v>mx)return;g.save();g.setLineDash([5,4]);g.strokeStyle=col;g.lineWidth=1;g.beginPath();g.moveTo(pad,Y(v));g.lineTo(W-8,Y(v));g.stroke();g.restore()};
+  dash(pl.buy.stop,'rgba(46,204,143,.8)');dash(pl.sell.stop,'rgba(255,92,108,.8)');
   line(a.bbu,'#8b93a1',.8);line(a.bbl,'#8b93a1',.8);line(a.e50,'#ff9f43');line(a.e20,'#5b9dff');
   const cw=Math.max(1,(W-pad-8)/N*0.68),up=css.getPropertyValue('--up').trim(),dn=css.getPropertyValue('--dn').trim();
   for(let i=s;i<a.n;i++){
